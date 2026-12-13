@@ -249,6 +249,7 @@ const DIFS = {1:'Fácil', 2:'Média', 3:'Difícil'};
    ====================================================================== */
 function tv(A){
   const {GM, sync, render, area, areaK, side, titleRow, av, chip, md, foto, P, addPts, addRound, sfx, podiumHtml, isHost, host, D2} = A;
+  const novosN = A.novosN || ((k, l, n) => shuffle(l).slice(0, n)), novo = A.novo || ((k, l) => pick(l));
   const placar = pts => Object.entries(pts).sort((a,b) => b[1] - a[1]);
   const sideScores = (titulo, pts) => side(`<h2>${titulo}</h2><ul class="q">${placar(pts).map(([n,p]) => `<li>${av(n)}<div><div class="t">${esc(n)}</div></div><span class="pts">${p}</span></li>`).join('') || '<li class="mut">—</li>'}</ul>`);
   const hostLine = () => `<p class="hint" style="font-size:18px">Anfitrião: <b style="color:#fff">${esc(host() || '—')}</b> · a partida começa pelo celular.</p>`;
@@ -262,9 +263,8 @@ function tv(A){
   const qsG = () => QS.order.length ? QS.order[QS.t % QS.order.length] : null;
   function qsPick(){
     const cats = QS.cats.length ? QS.cats : qsAll(), pool = [];
-    cats.forEach(c => (D2.quemsou[c] || []).forEach(s => { const [nome, dif, al] = s.split('|'); if ((+dif || 1) <= QS.dif && !QS.used.includes(nome)) pool.push({nome, cat:c, al:(al || '').split(';').filter(Boolean)}); }));
-    if (!pool.length) { if (!QS.used.length) return {nome:'Gato', cat:'Animais', al:[]}; QS.used = []; return qsPick(); }
-    const it = pick(pool); QS.used.push(it.nome); return it;
+    cats.forEach(c => (D2.quemsou[c] || []).forEach(s => { const [nome, dif, al] = s.split('|'); if ((+dif || 1) <= QS.dif) pool.push({nome, cat:c, al:(al || '').split(';').filter(Boolean)}); }));
+    return novo('quemsou', pool, x => x.nome) || {nome:'Gato', cat:'Animais', al:[]};
   }
   function qsTurn(){ Object.assign(QS, {idt:qsPick(), q:1, ans:{}, hist:[], hint:false, chutes:[], end:Date.now() + QS.tempo*1000, phase:'ask', msg:''}); sync(); }
   const qsMatch = g => { const a = norm(g); return !!a && [QS.idt.nome, ...QS.idt.al].some(x => { const b = norm(x); return a === b || (b.length >= 5 && lev(a, b) <= (b.length >= 9 ? 2 : 1)); }); };
@@ -360,6 +360,7 @@ function tv(A){
     const unan = EC.hist.filter(h => { const v = Object.values(h.votes); return v.length > 1 && v.every(x => x === v[0]); }).length;
     return {par:pares[0], contra, unan, total:EC.hist.length};
   }
+  GM.quemsou.reset = () => { QS.phase = 'lobby'; QS.msg = ''; };
   GM.escolha = {
     pub(){ const d = EC.list[EC.i];
       return {phase:EC.phase, cats:EC.cats, allCats:ecAll(), rodadas:EC.rodadas, tempo:EC.tempo, modo:EC.modo, anon:EC.anon, i:EC.i, n:EC.list.length,
@@ -378,7 +379,7 @@ function tv(A){
         else if (a === 'start') {
           const ps = P(); if (ps.length < 2) { EC.msg = 'Precisa de pelo menos 2 pessoas conectadas.'; sync(); return; }
           const pool = (D2.escolha || []).filter(x => !EC.cats.length || EC.cats.includes(x[0])); if (!pool.length) return;
-          Object.assign(EC, {list:shuffle(pool).slice(0, EC.rodadas), i:0, pts:{}, hist:[], msg:''}); ps.forEach(x => EC.pts[x] = 0); sfx('bell'); ecQ(); return;
+          Object.assign(EC, {list:novosN('escolha', pool, Math.min(EC.rodadas, pool.length), x => x[1] + '|' + x[2]), i:0, pts:{}, hist:[], msg:''}); ps.forEach(x => EC.pts[x] = 0); sfx('bell'); ecQ(); return;
         } else return;
         sync(); return;
       }
@@ -432,6 +433,7 @@ function tv(A){
     if (QG.modo === 'comp') { Object.entries(QG.pts).forEach(([n,p]) => addPts('quemgrupo', n, p)); addRound('quemgrupo', Object.keys(QG.pts)); }
     sync();
   }
+  GM.escolha.reset = () => { EC.phase = 'lobby'; EC.msg = ''; };
   GM.quemgrupo = {
     pub(){ const q = QG.list[QG.i];
       return {phase:QG.phase, cats:QG.cats, allCats:qgAll(), rodadas:QG.rodadas, tempo:QG.tempo, modo:QG.modo, i:QG.i, n:QG.list.length,
@@ -449,7 +451,7 @@ function tv(A){
         else if (a === 'start') {
           const ps = P(); if (ps.length < 3) { QG.msg = 'Precisa de pelo menos 3 pessoas conectadas.'; sync(); return; }
           const pool = (D2.quemgrupo || []).filter(x => !QG.cats.length || QG.cats.includes(x[0])); if (!pool.length) return;
-          Object.assign(QG, {list:shuffle(pool).slice(0, QG.rodadas), i:0, pts:{}, hist:[], msg:''}); ps.forEach(x => QG.pts[x] = 0); sfx('bell'); qgQ(); return;
+          Object.assign(QG, {list:novosN('quemgrupo', pool, Math.min(QG.rodadas, pool.length), x => x[1]), i:0, pts:{}, hist:[], msg:''}); ps.forEach(x => QG.pts[x] = 0); sfx('bell'); qgQ(); return;
         } else return;
         sync(); return;
       }
@@ -481,6 +483,7 @@ function tv(A){
     }
   };
 
+  GM.quemgrupo.reset = () => { QG.phase = 'lobby'; QG.msg = ''; };
   /* ============ MEMÓRIA COLETIVA ============ */
   const MDIF = {1:{n:4, ms:1000, cena:[3,3,4], expo:5000}, 2:{n:5, ms:850, cena:[4,3,6], expo:4500}, 3:{n:6, ms:700, cena:[4,4,8], expo:4000}};
   const EXPO = {curta:0.7, normal:1, longa:1.4};
@@ -612,6 +615,7 @@ function tv(A){
     }
   };
 
+  GM.memoria.reset = () => { MM.phase = 'lobby'; MM.msg = ''; };
   /* ============ REFLEXO RÁPIDO ============ */
   const RCOL = {vermelho:['Vermelho','#ef4444'], azul:['Azul','#3b82f6'], verde:['Verde','#22c55e'], amarelo:['Amarelo','#facc15']};
   const OPP = {vermelho:'verde', verde:'vermelho', azul:'amarelo', amarelo:'azul'};
@@ -690,6 +694,7 @@ function tv(A){
       }
     },
     leave(){ rfClear(); if (RF.phase !== 'lobby' && RF.phase !== 'fim') RF.phase = 'lobby'; },
+    reset(){ rfClear(); RF.phase = 'lobby'; RF.msg = ''; },
     render(){
       sideScores('Placar', RF.pts);
       if (RF.phase === 'lobby') return lobby('Reflexo Rápido', 'Olhe para a TV e aperte no celular na hora certa. Quem for mais rápido ganha mais pontos; quem apertar antes do sinal perde 5.<br>Desafios: reação simples, atenção, comandos, reflexo invertido e falso sinal.',
@@ -958,6 +963,7 @@ function tvMov(A){
       P().forEach(paintCard);
     }
   };
+  GM.movimento.reset = () => { MV.phase = 'lobby'; MV.msg = ''; MV.live = {}; };
 }
 
 function phoneMov(A){
@@ -1262,6 +1268,7 @@ function tvPares(A){
       paint();
     }
   };
+  GM.pares.reset = () => { PR.phase = 'lobby'; PR.msg = ''; PR.open = []; PR.closeAt = 0; };
 }
 
 function phonePares(A){
@@ -1413,6 +1420,7 @@ function tvCoelho(A){
       Object.keys(CJ.ent).forEach(show);
     }
   };
+  GM.coelho.reset = () => { clearInterval(CJ.iv); CJ.iv = null; CJ.ent = {}; CJ.phase = 'lobby'; CJ.msg = ''; };
 }
 
 function phoneCoelho(A){

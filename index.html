@@ -296,6 +296,7 @@ table.rtab td.p10{color:#7dffa8}table.rtab td.p5{color:var(--yel)}table.rtab td.
 .ghead h2{font-size:24px}
 .now{font-weight:800}
 #micBtn.on{background:var(--green)}
+#restartBtn.confirm{background:#dc2626;color:#fff}
 #micBtn.need{animation:pulse .8s ease-in-out infinite alternate;box-shadow:0 0 0 4px var(--yel)}
 .kwp{background:#ffd23f22;border:2px solid var(--yel);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:8px}
 #duoSel button{flex:1 1 40%;padding:8px 10px}
@@ -437,7 +438,7 @@ details summary{cursor:pointer;font-weight:800}
   </details>
 
   <div class="card hide" id="gHead">
-    <div class="ghead"><h2 id="gName"></h2><button class="sec" id="backBtn" style="padding:8px 12px">Trocar jogo</button></div>
+    <div class="ghead"><h2 id="gName"></h2><div class="row" style="flex:none;gap:6px"><button class="sec" id="restartBtn" style="padding:8px 10px">↺ Reiniciar</button><button class="sec" id="backBtn" style="padding:8px 12px">Trocar jogo</button></div></div>
   </div>
 
   <!-- karaokê -->
@@ -564,7 +565,7 @@ const MODOS_TP = {noticia:'Notícia', boletim:'Boletim', jornal:'Jornal completo
 const FRASES_TP = ['Corta!','Ixi, o TP caiu!','Estamos com problemas técnicos','Volta pro estúdio!'];
 const LETRAS = 'ABCDEFGHIJLMNOPRSTUV';
 const COLORS = ['#111111','#e63946','#1d70e8','#2a9d3a','#f4a100','#8e44ad','#8b5a2b','#ffffff'];
-const QTEMAS = ['Misturado','Geral','Brasil','Música','Cinema','Jornalismo'];
+const QTEMAS = ['Misturado', ...new Set((window.DADOS && window.DADOS.quiz || []).map(q => q[0]))];
 const sala = new URLSearchParams(location.search).get('sala');
 const baseUrl = location.origin + location.pathname;
 // contagem regressiva genérica: qualquer elemento com data-end
@@ -845,6 +846,7 @@ function tv(){
       pv++; store.set('kc-perfis', JSON.stringify(perfis)); sync();
     }
     else if (d.t === 'mode' && (d.m === 'home' || JG[d.m]) && canCtl(c.nome)) setMode(d.m);
+    else if (d.t === 'restart' && canCtl(c.nome) && mode !== 'home' && mode !== 'karaoke') { restartGame(); }
     else if (d.t === 'livre' && isHost(c.nome)) { livre = !!d.v; store.set('kc-livre', livre ? '1' : '0'); sync(); }
     else if (d.t === 'hi') send(c);
     else if (d.t === 'som') { SOM.toggle(); sync(); }
@@ -881,6 +883,18 @@ function tv(){
     }
   }
 
+  // volta o jogo atual para a tela de configuração, sem contar pontos da partida interrompida
+  function restartGame(){
+    const g = GM[mode]; if (!g) return;
+    if (g.reset) g.reset();
+    else {
+      const S = {quiz:QZ, forca:FC, tele:TP, stop:ST, desenho:DZ, impostor:IM, mimica:MM, minado:CM}[mode];
+      if (S) { g.leave && g.leave(); S.phase = 'lobby'; if ('msg' in S) S.msg = ''; if (mode === 'minado') { S.pod = false; S.winner = null; S.endAt = 0; } }
+      else if (mode === 'velha') { V.b = Array(9).fill(null); V.win = null; V.line = null; V.turn = 'X'; }
+      else if (mode === 'lig4') { L4.b = Array(42).fill(null); L4.win = null; L4.line = null; L4.turn = 'R'; L4.last = -1; }
+    }
+    $('#gArea').dataset.k = ''; sfx('whoosh'); sync();
+  }
   function setMode(m){
     if (m === mode) return;
     GM[mode] && GM[mode].leave && GM[mode].leave();
@@ -934,6 +948,22 @@ function tv(){
 
   /* ======================= JOGOS ======================= */
   const GM = {};
+  /* ---------- sorteio sem repetição: a TV lembra o que já saiu (fica salvo) e só repete quando acaba tudo ---------- */
+  const USADOS = (() => { try { return JSON.parse(store.get('kc-usados') || '{}') || {}; } catch(e) { return {}; } })();
+  const salvaUsados = () => store.set('kc-usados', JSON.stringify(USADOS));
+  function novosN(chave, lista, n, key = x => typeof x === 'string' ? x : JSON.stringify(x)){
+    if (!lista.length) return [];
+    const usados = new Set(USADOS[chave] || []);
+    let livres = lista.filter(x => !usados.has(key(x)));
+    if (livres.length < n) { USADOS[chave] = []; usados.clear(); livres = lista.slice(); }   // acabou: recomeça a lista
+    const out = shuffle(livres).slice(0, n);
+    USADOS[chave] = [...(USADOS[chave] || []), ...out.map(key)]; salvaUsados();
+    return out;
+  }
+  const novo = (chave, lista, key) => novosN(chave, lista, 1, key)[0];
+  // palavras: o mesmo histórico vale para Forca, Desenho, Impostor e Mímica
+  const todasPalavras = cats => cats.flatMap(c => (D.palavras[c] || []).map(w => [c, w]));
+  const novaPalavra = cats => novo('palavras', todasPalavras(cats), x => x[1]) || ['', ''];
 
   /* ---------- KARAOKÊ ---------- */
   const K = {cur:null, queue:[], hist:[], scores:{}, ending:false, timer:null, wait:false, semNota:false, duoT:[]};
@@ -1196,7 +1226,7 @@ function tv(){
       if (a === 'tema' && QZ.phase !== 'q' && QTEMAS.includes(v)) { QZ.tema = v; sync(); }
       else if (a === 'start' && QZ.phase !== 'q' && QZ.phase !== 'rev') {
         const pool = D.quiz.filter(q => QZ.tema === 'Misturado' || q[0] === QZ.tema);
-        QZ.qs = shuffle(pool).slice(0, 10).map(q => { const o = shuffle(q.slice(2, 6)); return {tema:q[0], p:q[1], o, c:o.indexOf(q[2])}; });
+        QZ.qs = novosN('quiz', pool, Math.min(10, pool.length), q => q[1] + '|' + q[2]).map(q => { const o = shuffle(q.slice(2, 6)); return {tema:q[0], p:q[1], o, c:o.indexOf(q[2])}; });
         if (!QZ.qs.length) return;
         QZ.i = 0; QZ.pts = {}; QZ.round = (QZ.round || 0) + 1; qzStart();
       }
@@ -1234,7 +1264,7 @@ function tv(){
     act(a, v, n){
       if (a === 'sortear' && FC.phase !== 'play') {
         const cats = Object.keys(D.palavras); if (!cats.length) return;
-        FC.cat = pick(cats); FC.word = pick(D.palavras[FC.cat]); FC.setter = null; fcStart();
+        [FC.cat, FC.word] = novaPalavra(cats); FC.setter = null; fcStart();
       }
       else if (a === 'secreta' && FC.phase !== 'play' && v && typeof v === 'object') {
         const w = String(v.w || '').trim().replace(/\s+/g,' ');
@@ -1432,7 +1462,7 @@ function tv(){
     act(a, v, n){
       if (a === 'start' && (ST.phase === 'lobby' || ST.phase === 'res')) {
         if (!D.stop.length) return;
-        ST.letra = pick([...LETRAS]); ST.cats = shuffle(D.stop).slice(0, 6); ST.ans = {}; ST.stopBy = null; ST.res = null;
+        ST.letra = novo('stop-letra', [...LETRAS]); ST.cats = novosN('stop-cat', D.stop, 6); ST.ans = {}; ST.stopBy = null; ST.res = null;
         ST.end = Date.now() + 120000; ST.phase = 'play'; ST.round++; sfx('bell'); sync();
       }
       else if ((a === 'resp' || a === 'stop') && Array.isArray(v) && (ST.phase === 'play' || ST.phase === 'stopping')) {
@@ -1491,7 +1521,7 @@ function tv(){
       if (a === 'start' && DZ.phase !== 'draw') {
         const ps = P(); if (ps.length < 2) { DZ.msg = 'Precisa de pelo menos 2 pessoas conectadas.'; sync(); return; }
         DZ.drawer = ps[DZ.rot % ps.length]; DZ.rot++;
-        DZ.cat = pick(D.desenhaveis); DZ.word = pick(D.palavras[DZ.cat]);
+        [DZ.cat, DZ.word] = novaPalavra(D.desenhaveis);
         Object.assign(DZ, {strokes:[], guesses:[], winner:null, msg:'', end:Date.now() + 80000, phase:'draw', round:DZ.round + 1});
         sync();
       }
@@ -1546,7 +1576,7 @@ function tv(){
     act(a, v, n){
       if (a === 'start' && (IM.phase === 'lobby' || IM.phase === 'res')) {
         const ps = P(); if (ps.length < 3) { IM.msg = 'Precisa de pelo menos 3 pessoas conectadas.'; sync(); return; }
-        IM.cat = pick(Object.keys(D.palavras)); IM.word = pick(D.palavras[IM.cat]);
+        [IM.cat, IM.word] = novaPalavra(Object.keys(D.palavras));
         Object.assign(IM, {ps, imp:pick(ps), order:shuffle(ps), votes:{}, res:null, msg:'', phase:'talk', round:IM.round + 1});
         sync();
       }
@@ -1574,7 +1604,7 @@ function tv(){
   const mmNext = () => { const ps = P(); return ps.length ? ps[MM.rot % ps.length] : null; };
   function mmNova(){
     const usados = MM.feitos.map(f => f.w);
-    for (let t = 0; t < 20; t++) { MM.cat = pick(D.mimicaveis); MM.word = pick(D.palavras[MM.cat]); if (!usados.includes(MM.word)) break; }
+    [MM.cat, MM.word] = novaPalavra(D.mimicaveis);
   }
   GM.mimica = {
     pub: () => ({phase:MM.phase, actor:MM.actor, cat:MM.cat, left:secsLeft(MM.end), feitos:MM.feitos, next:mmNext(), round:MM.round, msg:MM.msg, players:P()}),
@@ -1703,7 +1733,7 @@ function tv(){
 
   /* ---------- tela inicial ---------- */
   GM.home = {act(){}, render(){}};
-  if (X2) X2.tv({GM, sync, render, area, areaK, side, titleRow, av, chip, md, foto, P, addPts, addRound, addBest, rankList, sfx, AMB, podiumHtml, isHost: canCtl, host: hostNow, D2: window.DADOS2 || {}});
+  if (X2) X2.tv({GM, sync, render, area, areaK, side, titleRow, av, chip, md, foto, P, addPts, addRound, addBest, rankList, sfx, AMB, podiumHtml, isHost: canCtl, host: hostNow, novo, novosN, D2: window.DADOS2 || {}});
 
   let lastTick = -1;
   setInterval(() => {
@@ -1813,8 +1843,16 @@ function phone(code){
       : livre ? '' : `<p class="lockmsg">🔒 Só o anfitrião <b>${esc(st.host || '')}</b> escolhe os jogos agora.</p>`;
     document.querySelectorAll('#menu [data-m]').forEach(b => b.disabled = !pode);
     $('#backBtn').classList.toggle('hide', !pode);
+    $('#restartBtn').classList.toggle('hide', !pode || st.mode === 'karaoke' || st.mode === 'home');
   }
   $('#backBtn').onclick = () => tx({t:'mode', m:'home'});
+  // reiniciar a partida: precisa de dois toques, para não reiniciar sem querer
+  let rsT = null;
+  $('#restartBtn').onclick = () => {
+    const b = $('#restartBtn');
+    if (!b.classList.contains('confirm')) { b.classList.add('confirm'); b.textContent = 'Toque de novo'; clearTimeout(rsT); rsT = setTimeout(() => { b.classList.remove('confirm'); b.textContent = '↺ Reiniciar'; }, 3000); return; }
+    clearTimeout(rsT); b.classList.remove('confirm'); b.textContent = '↺ Reiniciar'; tx({t:'restart'});
+  };
   $('#somPh').onclick = () => tx({t:'som'});
   $('#luzPh').onclick = () => tx({t:'luz'});
   $('#rkForm').onsubmit = e => { e.preventDefault(); const v = $('#rkPass').value; if (!v) return; tx({t:'resetRank', g:st.mode, senha:v}); $('#rkPass').value = ''; };
